@@ -1,0 +1,47 @@
+name: Update README Infographic
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "README.md"
+      - ".github/workflows/infographic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  infographic:
+    name: Generate GitInfoGraphics SVG
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Generate infographic from README.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p docs
+          npx --yes gitinfographics@latest generate \
+            --input ./README.md \
+            --repo "${{ github.server_url }}/${{ github.repository }}" \
+            --output ./docs/infographic.svg \
+            --theme scandi-minimal
+
+      - name: Commit updated infographic if changed
+        run: |
+          if [ -n "$(git status --porcelain docs/infographic.svg)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/infographic.svg
+            git commit -m "docs: regenerate repository infographic"
+            git push
+          fi
