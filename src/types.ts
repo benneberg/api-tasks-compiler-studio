@@ -3,9 +3,33 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Type } from "@google/genai";
+// --- AI Provider Configuration ---
+
+export type AIProvider = 'gemini' | 'groq' | 'openrouter';
+
+export type ProviderModelOption = {
+  id: string;
+  label: string;
+};
+
+export type ProviderStatus = {
+  id: AIProvider;
+  label: string;
+  configured: boolean;
+  envVar: string;
+  models: ProviderModelOption[];
+};
 
 // --- Normalized Capability Graph (NCG) ---
+
+export type SpecFormat = 'openapi' | 'asyncapi' | 'http_traffic' | 'auto';
+
+export type SpecValidationError = {
+  message: string;
+  line?: number;
+  column?: number;
+  severity: 'error' | 'warning';
+};
 
 export type NCG = {
   entities: Entity[];
@@ -13,13 +37,16 @@ export type NCG = {
   relations: Relation[];
   authSchemes: AuthScheme[];
   fingerprint: string;
+  detectedFormat?: SpecFormat;
+  validationErrors?: SpecValidationError[];
+  isValid?: boolean;
 };
 
 export type Entity = {
   id: string;
   name: string;
   primaryKey: string;
-  schema: any; 
+  schema: any;
   endpoints: {
     list?: EndpointRef;
     get?: EndpointRef;
@@ -42,6 +69,7 @@ export type Parameter = {
   in: 'path' | 'query' | 'header' | 'cookie';
   required: boolean;
   schema: any;
+  description?: string;
 };
 
 export type Action = {
@@ -55,6 +83,7 @@ export type Action = {
   targetEntity?: string;
   semanticLabels: string[];
   idempotent: boolean;
+  compensationActionId?: string;
 };
 
 export type FilterCapability = {
@@ -74,7 +103,7 @@ export type Relation = {
 export type AuthScheme = {
   id: string;
   type: 'bearer' | 'basic' | 'apiKey' | 'oauth2';
-  name?: string; // e.g. "Authorization", "api_key"
+  name?: string;
   in?: 'header' | 'query';
   config?: {
     apiKey?: {
@@ -123,29 +152,40 @@ export type IRGraph = {
   };
 };
 
+export type CompensationSpec = {
+  actionId?: string;
+  method: string;
+  path: string;
+  description: string;
+  parameters?: Record<string, string>;
+};
+
 export type IRNode = {
   id: string;
   type: IRNodeType;
+  label?: string;
+  description?: string;
   config: Record<string, any>;
   execution: ExecutionSemantics;
   inputs: PortDefinition;
   outputs: PortDefinition;
   errorHandling: ErrorPolicy;
+  compensation?: CompensationSpec;
   onSuccess?: string;
   onFailure?: string;
-  position?: { x: number; y: number }; // For visual layout
+  position?: { x: number; y: number };
 };
 
-export type IRNodeType = 
-  | 'query' 
-  | 'filter' 
-  | 'selection' 
-  | 'transform' 
-  | 'mutation' 
-  | 'scheduler' 
-  | 'approval' 
-  | 'notification' 
-  | 'export' 
+export type IRNodeType =
+  | 'query'
+  | 'filter'
+  | 'selection'
+  | 'transform'
+  | 'mutation'
+  | 'scheduler'
+  | 'approval'
+  | 'notification'
+  | 'export'
   | 'ai_assistant';
 
 export type ExecutionSemantics = {
@@ -154,7 +194,7 @@ export type ExecutionSemantics = {
   idempotent: boolean;
   retryPolicy: 'none' | 'exponential' | 'linear';
   maxRetries: number;
-  pagination?: { strategy: 'offset' | 'cursor'; totalPath?: string; };
+  pagination?: { strategy: 'offset' | 'cursor'; totalPath?: string };
 };
 
 export type ErrorPolicy = {
@@ -196,15 +236,14 @@ export type WorkflowPlan = {
     id: string;
     actionId?: string;
     entityId?: string;
-    type: string;
+    type: IRNodeType;
     description: string;
+    constraintExpression?: string;
     dependsOn: string[];
   }[];
 };
 
-// --- Ingestion Formats & Enrichment ---
-
-export type SpecFormat = 'openapi' | 'asyncapi' | 'http_traffic' | 'auto';
+// --- UI Enrichment & jdCard Projection ---
 
 export type UIEnrichmentItem = {
   label: string;
@@ -214,13 +253,70 @@ export type UIEnrichmentItem = {
 
 export type UIEnrichmentMap = Record<string, UIEnrichmentItem>;
 
-// --- Debugger State ---
+export type JdCardPrimitiveType =
+  | 'Metric-Card'
+  | 'Filter-Group'
+  | 'Data-Table'
+  | 'Interactive-Form-Field'
+  | 'Action-Trigger-Button';
+
+export type JdCardComponent = {
+  id: string;
+  type: JdCardPrimitiveType;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  bindings?: Record<string, any>;
+  properties?: Record<string, any>;
+};
+
+// --- Verification, Debugger & Saga Runtime ---
+
+export type VerificationCheck = {
+  id: string;
+  label: string;
+  status: 'OK' | 'WARN' | 'ERR';
+  detail: string;
+};
+
+export type DryRunReport = {
+  passed: boolean;
+  checks: VerificationCheck[];
+  totalRecords: number;
+  matchedRecords: number;
+  affectedRecords: Record<string, any>[];
+  sampleBefore: Record<string, any>[];
+  sampleProjectedAfter: Record<string, any>[];
+  targetEntity: string;
+  mutationSummary: string;
+};
 
 export type DebugStepEvent = {
   nodeId: string;
   timestamp: number;
   inputData: any;
   outputData: any;
-  status: 'running' | 'success' | 'failure' | 'breakpoint';
+  status: 'running' | 'success' | 'failure' | 'breakpoint' | 'rolled_back';
+  durationMs?: number;
+  message?: string;
 };
 
+export type SagaLogEntry = {
+  id: string;
+  timestamp: string;
+  level: 'INFO' | 'WARN' | 'ERR' | 'ROLLBACK' | 'SUCCESS';
+  nodeId?: string;
+  message: string;
+};
+
+export type SagaExecutionResult = {
+  status: 'idle' | 'paused' | 'running' | 'committed' | 'rolled_back' | 'failed';
+  currentStepIndex: number;
+  completedNodeIds: string[];
+  compensatedNodeIds: string[];
+  failedNodeId: string | null;
+  beforeSnapshot: Record<string, any>[];
+  afterSnapshot: Record<string, any>[];
+  events: DebugStepEvent[];
+  logs: SagaLogEntry[];
+};

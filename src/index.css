@@ -1,36 +1,28 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --font-serif: "Playfair Display", serif;
-  
-  --color-brutal-blue: #2B63FF;
-  --color-brutal-bg: #F2F2F2;
-  
-  --shadow-brutal: 4px 4px 0px 0px rgba(0, 0, 0, 1);
-  --shadow-brutal-hover: 2px 2px 0px 0px rgba(0, 0, 0, 1);
+  --font-serif: "Playfair Display", Georgia, serif;
+
+  --color-brutal-blue: #2563EB;
+  --color-brutal-bg: #F5F6F8;
 }
 
 body {
-  background-color: #F2F2F2;
-  color: #000;
   font-family: var(--font-sans);
 }
 
-.brutal-card {
-  @apply bg-white border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all;
+.studio-card {
+  @apply bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm;
 }
 
-.brutal-card:hover {
-  @apply shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] translate-x-[2px] translate-y-[2px];
+.studio-btn-primary {
+  @apply bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-md font-semibold text-xs tracking-wide transition-colors disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950;
 }
 
-.brutal-button {
-  @apply bg-black text-white px-6 py-3 font-bold uppercase tracking-widest text-[11px] border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-[4px] active:translate-y-[4px] transition-all disabled:opacity-50 disabled:pointer-events-none;
-}
-
-.brutal-button-blue {
-  @apply bg-[#2B63FF] text-white border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-[4px] active:translate-y-[4px];
+.studio-btn-secondary {
+  @apply bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-md font-semibold text-xs border border-slate-300 dark:border-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500;
 }

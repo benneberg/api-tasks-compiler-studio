@@ -1,16 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Database, 
-  Cpu, 
-  Zap, 
-  Play, 
-  Settings, 
-  Layers, 
-  FileCode, 
-  Search, 
+import React, { useState, useEffect } from "react";
+import {
+  Database,
+  Cpu,
+  Zap,
+  Play,
+  Settings,
+  Layers,
+  Search,
   Terminal,
-  Activity,
-  ChevronRight,
   ShieldCheck,
   AlertCircle,
   Save,
@@ -22,56 +19,170 @@ import {
   Download,
   Trash2,
   FolderOpen,
-  Palette,
+  Sun,
+  Moon,
   X,
   Code2,
-  Check
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { useStudioStore, ThemePreset } from './store';
-import { GraphView } from './components/GraphView';
-import { diffNcgs } from './lib/compiler/diff';
-import { 
-  buildJdCardArtifact, 
-  downloadJdCardJson, 
-  downloadReactBundle 
-} from './lib/compiler/export';
+  Check,
+  HelpCircle,
+  RotateCcw,
+  Bug,
+  StepForward,
+  Sparkles,
+  CheckCircle2,
+  AlertTriangle,
+} from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
+import { useStudioStore } from "./store";
+import { GraphView } from "./components/GraphView";
+import { NcgInspector } from "./components/NcgInspector";
+import { JdCardPreview } from "./components/JdCardPreview";
+import { diffNcgs } from "./lib/compiler/diff";
+import {
+  buildJdCardArtifact,
+  downloadJdCardJson,
+  downloadReactBundle,
+} from "./lib/compiler/export";
+import { AIProvider, SpecFormat } from "./types";
 
-const DEFAULT_SPEC = `openapi: 3.0.0
+const CANONICAL_FLEET_SPEC = `openapi: 3.0.0
 info:
-  title: SignageOS - Device Management
+  title: Fleet Device Management API
   version: 1.2.0
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Organization:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    Device:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        organizationId:
+          type: string
+        partnerId:
+          type: string
+        platform:
+          type: string
+        firmwareVersion:
+          type: integer
+        status:
+          type: string
 paths:
   /devices:
     get:
-      summary: List all devices
+      operationId: getDevices
+      summary: List fleet devices
       tags: [Device]
-  /devices/{id}/reboot:
+      parameters:
+        - name: organization
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: partnerId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: platform
+          in: query
+          required: false
+          schema:
+            type: string
+  /devices/{id}/upgrade:
     post:
-      summary: Reboot a device
+      operationId: upgradeFirmware
+      summary: Upgrade device firmware version
       tags: [Device]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                firmwareVersion:
+                  type: integer
+                  description: Target firmware version
+  /devices/{id}/rollback-firmware:
+    post:
+      operationId: rollbackFirmware
+      summary: Rollback device firmware version
+      tags: [Device]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
 `;
 
+type StageTab = "INGEST" | "INTENT" | "COMPILE" | "TEST" | "LAB" | "PREVIEW";
+
 export default function App() {
-  const { 
-    ncg, 
-    ir, 
+  const {
+    ncg,
+    ir,
     intent,
-    goal, 
+    goal,
     refinement,
-    isCompiling, 
+    isCompiling,
     isRefining,
-    error, 
-    setGoal, 
-    ingestSpec, 
-    refineGoal,
-    applyRefinedGoal,
-    compile,
-    reset,
+    isEnriching,
+    error,
+    setGoal,
+    setSpecFormat,
+    setAutoRepair,
+    ingestSpec,
+    undoSpec,
+    redoSpec,
+    specFormat,
+    autoRepair,
+    specHistoryPast,
+    specHistoryFuture,
+    fetchProviders,
+    providers,
+    provider,
     model,
+    setProvider,
     setModel,
     themePreset,
     setThemePreset,
+    refineGoal,
+    applyRefinedGoal,
+    compile,
+    finalizeIntent,
+    enrichUI,
+    uiEnrichment,
+    updateStagingParameter,
+    syncCompiledNcg,
+    dryRunReport,
+    runDryRun,
+    breakpoints,
+    toggleBreakpoint,
+    chaosEnabled,
+    setChaosEnabled,
+    sagaResult,
+    runSaga,
+    resetSaga,
     savedCards,
     saveCurrentCard,
     deleteSavedCard,
@@ -80,506 +191,678 @@ export default function App() {
     compiledNcg,
     stagingIntent,
     hasConfirmedIntent,
-    updateStagingParameter,
-    finalizeIntent,
-    syncCompiledNcg
+    reset,
   } = useStudioStore();
 
-  const [activeTab, setActiveTab] = useState<'INGEST' | 'INTENT' | 'COMPILE' | 'TEST' | 'LAB' | 'PREVIEW'>('INGEST');
-  const [reachedTab, setReachedTab] = useState<'INGEST' | 'INTENT' | 'COMPILE' | 'TEST' | 'LAB' | 'PREVIEW'>('INGEST');
-  const [groqKey, setGroqKey] = useState('');
-  const [openRouterKey, setOpenRouterKey] = useState('');
+  const [activeTab, setActiveTab] = useState<StageTab>("INGEST");
+  const [reachedTab, setReachedTab] = useState<StageTab>("INGEST");
   const [isReadOnly, setIsReadOnly] = useState(false);
-  const [projectTitle, setProjectTitle] = useState('Untitled Project');
+  const [projectTitle, setProjectTitle] = useState("Fleet Firmware Updater");
   const [showSavedModal, setShowSavedModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
 
   const triggerNotification = (msg: string) => {
     setNotification(msg);
-    setTimeout(() => setNotification(null), 3000);
+    setTimeout(() => setNotification(null), 3200);
   };
 
-  const updateTab = (tab: typeof activeTab) => {
+  const tabOrder: StageTab[] = ["INGEST", "INTENT", "COMPILE", "TEST", "LAB", "PREVIEW"];
+
+  const updateTab = (tab: StageTab) => {
     setActiveTab(tab);
-    const tabs: typeof activeTab[] = ['INGEST', 'INTENT', 'COMPILE', 'TEST', 'LAB', 'PREVIEW'];
-    if (tabs.indexOf(tab) > tabs.indexOf(reachedTab)) {
+    if (tabOrder.indexOf(tab) > tabOrder.indexOf(reachedTab)) {
       setReachedTab(tab);
     }
   };
 
-  const handleReset = () => {
-    reset();
-    setActiveTab('INGEST');
-    setReachedTab('INGEST');
+  const isReachable = (tab: StageTab) => {
+    return tabOrder.indexOf(tab) <= tabOrder.indexOf(reachedTab);
   };
 
   useEffect(() => {
-    ingestSpec(DEFAULT_SPEC);
+    ingestSpec(CANONICAL_FLEET_SPEC, false);
+    fetchProviders();
   }, []);
+
+  useEffect(() => {
+    if (ir && ir.nodes.length > 0 && !selectedNodeId) {
+      setSelectedNodeId(ir.nodes[0].id);
+    }
+  }, [ir]);
+
+  const handleReset = () => {
+    reset(CANONICAL_FLEET_SPEC);
+    setProjectTitle("Untitled Workflow");
+    setSelectedNodeId(null);
+    setActiveTab("INGEST");
+    setReachedTab("INGEST");
+    triggerNotification("Created fresh workspace.");
+  };
 
   const handleCompile = async () => {
     await compile();
   };
 
-  const isReachable = (tab: typeof activeTab) => {
-    const tabs: typeof activeTab[] = ['INGEST', 'INTENT', 'COMPILE', 'TEST', 'LAB', 'PREVIEW'];
-    return tabs.indexOf(tab) <= tabs.indexOf(reachedTab);
-  };
+  const selectedIrNode = ir?.nodes.find((n) => n.id === selectedNodeId) || null;
+  const activeProviderMeta = providers.find((p) => p.id === provider);
+  const hasBlockingSpecError = ncg?.isValid === false;
+  const driftDiff = diffNcgs(compiledNcg, ncg);
 
   return (
-    <div className={`min-h-screen font-sans transition-colors duration-200 overflow-x-hidden ${
-      themePreset === 'dark' ? 'bg-zinc-950 text-zinc-100 selection:bg-blue-500/30' :
-      themePreset === 'cyberpunk' ? 'bg-yellow-300 text-black selection:bg-fuchsia-500/30' :
-      'bg-[#F2F2F2] text-black selection:bg-brutal-blue/30'
-    }`}>
-      {/* Top Utility Header */}
-      <header className="bg-white border-b-2 border-black px-4 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-50">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 border-2 border-black bg-white flex items-center justify-center shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-             <div className="w-6 h-1 bg-black rotate-90 absolute"></div>
-             <div className="w-6 h-1 bg-black -rotate-45 relative"></div>
-          </div>
-          <div className="flex flex-col">
-            <input 
-              value={projectTitle}
-              onChange={(e) => setProjectTitle(e.target.value)}
-              className="font-serif text-xl italic leading-tight bg-transparent border-none focus:outline-none"
-            />
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-orange-400" />
-              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-[#777]">ENGINE_STATUS: DRAFT_SPEC</span>
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen bg-[#F5F6F8] dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-150 flex flex-col">
+      {/* Top Bar Contract: 3 clean zones (Brand Title — Navigation Links — 1 Primary Action) */}
+      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 py-3.5 sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              updateTab("INGEST");
+            }}
+            className="font-serif text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+          >
+            API2UI Studio
+          </a>
 
-        <div className="flex items-center gap-2 sm:gap-3">
-           {/* Theme Preset Selector */}
-           <div className="hidden sm:flex items-center gap-1.5 border-2 border-black px-2.5 py-1.5 bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-             <Palette size={14} className="text-zinc-500" />
-             <select 
-               value={themePreset}
-               onChange={(e) => setThemePreset(e.target.value as ThemePreset)}
-               className="text-[10px] font-mono font-bold bg-transparent border-none focus:outline-none uppercase tracking-tighter"
-             >
-               <option value="brutal">Brutal Light</option>
-               <option value="dark">Tech Dark</option>
-               <option value="cyberpunk">Cyberpunk</option>
-             </select>
-           </div>
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+            <button
+              type="button"
+              onClick={() => updateTab("INGEST")}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Compiler
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSavedModal(true)}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Saved Cards ({savedCards.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Documentation
+            </button>
+          </nav>
 
-           <div className="hidden lg:flex items-center gap-2 border-2 border-black px-3 py-1.5 bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-             <Cpu size={14} className="text-zinc-400" />
-             <select 
-               value={model}
-               onChange={(e) => setModel(e.target.value)}
-               className="text-[10px] font-mono font-bold bg-transparent border-none focus:outline-none uppercase tracking-tighter"
-             >
-               <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-               <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro (Preview)</option>
-               <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
-             </select>
-           </div>
-
-           <button 
-             onClick={() => setShowSavedModal(true)}
-             title="View Saved Micro-Apps"
-             className="flex items-center gap-1.5 border-2 border-black px-3 py-2 bg-amber-400 text-black text-[10px] font-mono font-bold uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[-2px] hover:translate-y-[-2px] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] transition-all active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
-           >
-              <FolderOpen size={14} />
-              <span className="hidden md:inline">SAVED_CARDS ({savedCards.length})</span>
-           </button>
-           
-           <button 
-             onClick={handleReset}
-             title="Create New Project"
-             className="flex items-center gap-2 border-2 border-black px-4 py-2 bg-zinc-900 text-white text-[10px] font-mono font-bold uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[-2px] hover:translate-y-[-2px] hover:shadow-[5px_5px_0px_0px_rgba(0,0,0,1)] transition-all active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
-           >
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="studio-btn-primary flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
               <Plus size={14} />
-              <span className="hidden md:inline">NEW_PROJECT</span>
-           </button>
-           
-           <button 
-             onClick={() => alert("Project configurations persisted to IndexedDB storage.")}
-             className="border-2 border-black p-2 bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:shadow-none translate-y-0 active:translate-x-[2px] active:translate-y-[2px]"
-           >
-              <Save size={18} />
-           </button>
-           
-           <div className="hidden sm:flex border-2 border-black bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-              <button className="p-2 border-r-2 border-black hover:bg-zinc-100 transition-colors"><Undo2 size={18}/></button>
-              <button className="p-2 hover:bg-zinc-100 transition-colors"><Redo2 size={18}/></button>
-           </div>
-           
-           <button 
-             onClick={() => setIsReadOnly(!isReadOnly)}
-             className={`hidden sm:flex items-center gap-2 border-2 border-black px-4 py-2 text-[10px] font-mono font-bold uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all ${isReadOnly ? 'bg-zinc-100 text-zinc-400' : 'bg-white text-black'}`}
-           >
-             {isReadOnly ? <EyeOff size={14} /> : <Eye size={14} />}
-             <span className="hidden md:inline">{isReadOnly ? 'WRITE_LOCKED' : 'MODE_STAGING'}</span>
-           </button>
+              New Project
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Pipeline Navigation */}
-      <div className="bg-[#F2F2F2] border-b border-zinc-300 px-4 pt-4 overflow-x-auto">
-        <div className="flex min-w-max gap-8 pb-1">
-          <PipelineNavItem id="01" label="INGEST" active={activeTab === 'INGEST'} onClick={() => updateTab('INGEST')} />
-          <PipelineNavItem id="02" label="INTENT" active={activeTab === 'INTENT'} onClick={() => updateTab('INTENT')} />
-          <PipelineNavItem id="03" label="COMPILE" active={activeTab === 'COMPILE'} onClick={() => updateTab('COMPILE')} disabled={!isReachable('COMPILE')} />
-          <PipelineNavItem id="04" label="TEST" active={activeTab === 'TEST'} onClick={() => updateTab('TEST')} disabled={!isReachable('TEST')} />
-          <PipelineNavItem id="05" label="LAB" active={activeTab === 'LAB'} onClick={() => updateTab('LAB')} disabled={!isReachable('LAB')} />
-          <PipelineNavItem id="06" label="PREVIEW" active={activeTab === 'PREVIEW'} onClick={() => updateTab('PREVIEW')} disabled={!isReachable('PREVIEW')} />
+      {/* Workspace Controls & Pipeline Navigation */}
+      <div className="bg-white dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 px-6 py-3">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+          {/* Editable Project Name & Pipeline Stage Tabs */}
+          <div className="flex flex-wrap items-center gap-6">
+            <input
+              value={projectTitle}
+              disabled={isReadOnly}
+              onChange={(e) => setProjectTitle(e.target.value)}
+              aria-label="Project title"
+              className="font-serif text-base italic font-medium bg-transparent border-b border-transparent focus:border-blue-500 focus:outline-none text-slate-900 dark:text-slate-100 max-w-[200px]"
+            />
+
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {[
+                { id: "01", key: "INGEST" as StageTab, label: "Ingest" },
+                { id: "02", key: "INTENT" as StageTab, label: "Intent" },
+                { id: "03", key: "COMPILE" as StageTab, label: "Compile" },
+                { id: "04", key: "TEST" as StageTab, label: "Verify" },
+                { id: "05", key: "LAB" as StageTab, label: "Saga Lab" },
+                { id: "06", key: "PREVIEW" as StageTab, label: "Preview" },
+              ].map((step) => {
+                const active = activeTab === step.key;
+                const reachable = isReachable(step.key);
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    disabled={!reachable}
+                    onClick={() => updateTab(step.key)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? "bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold"
+                        : reachable
+                        ? "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        : "text-slate-300 dark:text-slate-700 cursor-not-allowed"
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] mr-1.5 opacity-70">{step.id}</span>
+                    {step.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Utility Toolbar: Undo/Redo, Save, Read-Only, Theme, Help */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={undoSpec}
+                disabled={isReadOnly || specHistoryPast.length === 0}
+                title="Undo Spec Edit"
+                className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 border-r border-slate-200 dark:border-slate-700"
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={redoSpec}
+                disabled={isReadOnly || specHistoryFuture.length === 0}
+                title="Redo Spec Edit"
+                className="p-2 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30"
+              >
+                <Redo2 size={14} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!ir) {
+                  triggerNotification("Compile an intent graph in Stage 02 before saving.");
+                  return;
+                }
+                const saved = saveCurrentCard(projectTitle);
+                if (saved) triggerNotification(`Saved "${saved.metadata.title}" to library.`);
+              }}
+              title="Save Compiled jdCard"
+              className="studio-btn-secondary py-2 px-3 flex items-center gap-1.5"
+            >
+              <Save size={14} />
+              <span className="hidden sm:inline">Save</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsReadOnly(!isReadOnly)}
+              className={`studio-btn-secondary py-2 px-3 flex items-center gap-1.5 ${
+                isReadOnly
+                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+                  : ""
+              }`}
+            >
+              {isReadOnly ? <EyeOff size={14} /> : <Eye size={14} />}
+              <span className="hidden sm:inline">{isReadOnly ? "Locked" : "Editable"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThemePreset(themePreset === "dark" ? "light" : "dark")}
+              title="Toggle Light / Dark Theme"
+              className="studio-btn-secondary p-2"
+            >
+              {themePreset === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              title="Open Operator Guide"
+              className="studio-btn-secondary p-2 md:hidden"
+            >
+              <HelpCircle size={14} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Main Surface */}
-      <main className="p-4 sm:p-8 max-w-2xl mx-auto space-y-8">
+      {/* Main Content Surface */}
+      <main className="flex-1 w-full max-w-5xl mx-auto p-6 space-y-6">
         <AnimatePresence mode="wait">
-          {activeTab === 'INGEST' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-              <div className="brutal-card p-8 space-y-6 text-center sm:text-left">
-                <div className="space-y-2">
-                  <h2 className="font-serif text-4xl italic">Capability Discovery</h2>
-                  <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">STAGE 01 // NORMALIZE & MAP OPENAPI SURFACE</p>
-                </div>
+          {/* STAGE 01: INGEST */}
+          {activeTab === "INGEST" && (
+            <motion.div
+              key="ingest"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="space-y-6"
+            >
+              <div className="studio-card p-6 sm:p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h1 className="font-serif text-3xl italic text-slate-900 dark:text-white">
+                      Capability Discovery
+                    </h1>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Ingest OpenAPI, AsyncAPI, or HTTP traffic logs into a validated Normalized Capability Graph.
+                    </p>
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="border border-zinc-200">
-                    <div className="bg-zinc-50 px-4 py-2 border-b flex items-center gap-2">
-                      <Terminal size={14} className="text-zinc-400" />
-                      <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">GROQ_API_KEY</span>
-                    </div>
-                    <div className="p-4">
-                      <input 
-                        type="password" 
-                        disabled={isReadOnly}
-                        value={groqKey}
-                        onChange={(e) => setGroqKey(e.target.value)}
-                        placeholder="sk-..."
-                        className="w-full font-mono text-xs bg-transparent border-none focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="border border-zinc-200">
-                    <div className="bg-zinc-50 px-4 py-2 border-b flex items-center gap-2">
-                      <Terminal size={14} className="text-zinc-400" />
-                      <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">OPENROUTER_KEY</span>
-                    </div>
-                    <div className="p-4">
-                      <input 
-                        type="password" 
-                        disabled={isReadOnly}
-                        value={openRouterKey}
-                        onChange={(e) => setOpenRouterKey(e.target.value)}
-                        placeholder="sk-or-..."
-                        className="w-full font-mono text-xs bg-transparent border-none focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border border-zinc-200">
-                  <div className="bg-zinc-50 px-4 py-2 border-b flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Database size={14} className="text-zinc-400" />
-                      <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">OPENAPI SOURCE SPECIFICATION</span>
-                    </div>
-                    <span className="text-[8px] font-mono bg-zinc-200 text-zinc-700 px-1.5 py-0.5 uppercase tracking-tighter">YAML/JSON</span>
-                  </div>
-                  <div className="p-4">
-                    <textarea 
-                      value={sourceSpec}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={specFormat}
                       disabled={isReadOnly}
-                      onChange={(e) => ingestSpec(e.target.value)}
-                      placeholder="Paste OpenAPI spec here..."
-                      className="w-full h-48 p-4 font-mono text-xs bg-white border border-zinc-200 focus:outline-none resize-y"
-                    />
+                      onChange={(e) => setSpecFormat(e.target.value as SpecFormat)}
+                      aria-label="Specification Format"
+                      className="px-3 py-1.5 text-xs font-mono rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="auto">Format: Auto-Detect</option>
+                      <option value="openapi">OpenAPI 3.x</option>
+                      <option value="asyncapi">AsyncAPI 2.x</option>
+                      <option value="http_traffic">HTTP Traffic / curl</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => {
+                        ingestSpec(CANONICAL_FLEET_SPEC);
+                        setProjectTitle("Fleet Firmware Updater");
+                        triggerNotification("Loaded Canonical Fleet Management OpenAPI spec.");
+                      }}
+                      className="studio-btn-secondary py-1.5 px-3"
+                    >
+                      Load Canonical Spec
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 py-1">
-                  <input type="checkbox" defaultChecked className="w-5 h-5 accent-brutal-blue border-2 border-black rounded-none" />
-                  <span className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">ENABLE HEURISTIC AUTO-FIX ENGINE</span>
+                {/* Specification Editor */}
+                <div className="border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+                  <div className="bg-slate-50 dark:bg-slate-800/70 px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 font-mono text-slate-600 dark:text-slate-300">
+                      <Database size={14} />
+                      <span>Specification Source</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Detected: {ncg?.detectedFormat?.toUpperCase() || "OPENAPI"} · {ncg?.fingerprint || "—"}
+                    </span>
+                  </div>
+                  <textarea
+                    value={sourceSpec}
+                    disabled={isReadOnly}
+                    onChange={(e) => ingestSpec(e.target.value)}
+                    placeholder="Paste OpenAPI YAML/JSON, AsyncAPI spec, or HTTP/curl requests..."
+                    className="w-full h-64 p-4 font-mono text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none resize-y"
+                  />
                 </div>
 
-                <button onClick={() => updateTab('INTENT')} className="brutal-button w-full text-sm py-5 font-black">
-                  BUILD CAPABILITY GRAPH
-                </button>
+                {/* Line-Level Syntax / Validation Errors */}
+                {ncg?.validationErrors && ncg.validationErrors.length > 0 && (
+                  <div className="space-y-2">
+                    {ncg.validationErrors.map((err, idx) => (
+                      <div
+                        key={idx}
+                        className={`p-3 rounded-md border text-xs flex items-start gap-2.5 ${
+                          err.severity === "error"
+                            ? "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300"
+                            : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300"
+                        }`}
+                      >
+                        <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                        <div className="font-mono">
+                          {err.line && <span className="font-bold mr-2">Line {err.line}:</span>}
+                          <span>{err.message}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <label className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoRepair}
+                      disabled={isReadOnly}
+                      onChange={(e) => setAutoRepair(e.target.checked)}
+                      className="w-4 h-4 accent-blue-600 rounded"
+                    />
+                    <span>Auto-synthesize missing operationId tags &amp; entity clusters</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={hasBlockingSpecError}
+                    onClick={() => updateTab("INTENT")}
+                    className="studio-btn-primary"
+                  >
+                    Continue to Intent Synthesis
+                  </button>
+                </div>
               </div>
 
               {/* Visual Diff for API Drift Detection */}
-              {(() => {
-                const driftDiff = diffNcgs(compiledNcg, ncg);
-                if (!driftDiff.hasDrift) return null;
-
-                return (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 15 }} 
-                    animate={{ opacity: 1, y: 0 }} 
-                    className="border-2 border-amber-500 bg-amber-50/20 p-6 space-y-4 shadow-[4px_4px_0px_#f59e0b]"
-                  >
-                    <div className="flex items-center gap-2.5 text-amber-600">
-                      <AlertCircle size={18} />
-                      <span className="font-mono text-xs font-black uppercase tracking-wider">API Schema Drift Detected</span>
+              {driftDiff.hasDrift && (
+                <div className="studio-card border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/20 p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                      <AlertTriangle size={18} />
+                      <h3 className="text-sm font-semibold">API Schema Drift Detected</h3>
                     </div>
-                    
-                    <p className="text-xs text-zinc-600 font-serif leading-relaxed italic">
-                      The current OpenAPI spec in the editor differs from the compiled baseline. Inspect the specific changes below:
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        syncCompiledNcg();
+                        triggerNotification("Synchronized compiled baseline to current specification.");
+                      }}
+                      className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                    >
+                      Accept Changes &amp; Sync Baseline
+                    </button>
+                  </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                      {/* Baseline */}
-                      <div className="border border-zinc-200 bg-white p-4 space-y-2">
-                        <h4 className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-wider">Compiled Baseline</h4>
-                        <div className="space-y-1 text-[11px] font-mono">
-                          <div className="text-zinc-500">Entities ({compiledNcg?.entities.length || 0}):</div>
-                          <div className="flex flex-wrap gap-1">
-                            {compiledNcg?.entities.map(e => (
-                              <span key={e.id} className="bg-zinc-100 px-1.5 py-0.5 border text-zinc-700 text-[10px] rounded-sm">{e.name}</span>
-                            ))}
-                          </div>
-                          <div className="text-zinc-500 pt-1">Actions ({compiledNcg?.actions.length || 0}):</div>
-                          <div className="text-zinc-700 max-h-32 overflow-y-auto space-y-1 pr-1">
-                            {compiledNcg?.actions.map(a => (
-                              <div key={a.id} className="truncate text-[9px] bg-zinc-50 p-1 border border-zinc-100">{a.name}</div>
-                            ))}
-                          </div>
-                        </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    The editor specification differs from your last compiled baseline. Review additions, removals, or property mutations below:
+                  </p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-md p-4 space-y-2 text-xs font-mono">
+                      <div className="text-slate-500 dark:text-slate-400 font-semibold">
+                        Compiled Baseline ({compiledNcg?.fingerprint})
                       </div>
-
-                      {/* Drift Differences */}
-                      <div className="border border-amber-200 bg-white p-4 space-y-2">
-                        <h4 className="text-[10px] font-mono font-bold text-amber-600 uppercase tracking-wider">Detected Modifications</h4>
-                        
-                        <div className="space-y-3 max-h-48 overflow-y-auto pr-1">
-                          {/* Entity Changes */}
-                          {(driftDiff.entities.added.length > 0 || driftDiff.entities.removed.length > 0 || driftDiff.entities.modified.length > 0) && (
-                            <div className="space-y-1.5">
-                              <div className="text-[9px] font-mono font-bold text-zinc-400 uppercase">Entities:</div>
-                              {driftDiff.entities.added.map(name => (
-                                <div key={name} className="flex items-center gap-1.5 text-xs text-emerald-600 font-mono">
-                                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
-                                  <span>Added: <strong className="font-bold">{name}</strong></span>
-                                </div>
-                              ))}
-                              {driftDiff.entities.removed.map(name => (
-                                <div key={name} className="flex items-center gap-1.5 text-xs text-red-600 font-mono">
-                                  <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
-                                  <span>Removed: <strong className="font-bold">{name}</strong></span>
-                                </div>
-                              ))}
-                              {driftDiff.entities.modified.map(m => (
-                                <div key={m.id} className="text-xs text-amber-700 font-mono space-y-0.5 border-l-2 border-amber-300 pl-2">
-                                  <div className="font-bold">Modified: {m.id}</div>
-                                  {m.changes.map((c, idx) => (
-                                    <div key={idx} className="text-[10px] text-zinc-600 pl-2">↳ {c}</div>
-                                  ))}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Action Changes */}
-                          {(driftDiff.actions.added.length > 0 || driftDiff.actions.removed.length > 0 || driftDiff.actions.modified.length > 0) && (
-                            <div className="space-y-1.5 pt-2 border-t border-dashed border-zinc-200">
-                              <div className="text-[9px] font-mono font-bold text-zinc-400 uppercase">Actions:</div>
-                              {driftDiff.actions.added.map(name => (
-                                <div key={name} className="flex items-center gap-1.5 text-xs text-emerald-600 font-mono">
-                                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
-                                  <span>Added: <strong className="font-bold">{name}</strong></span>
-                                </div>
-                              ))}
-                              {driftDiff.actions.removed.map(name => (
-                                <div key={name} className="flex items-center gap-1.5 text-xs text-red-600 font-mono">
-                                  <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
-                                  <span>Removed: <strong className="font-bold">{name}</strong></span>
-                                </div>
-                              ))}
-                              {driftDiff.actions.modified.map(m => (
-                                <div key={m.id} className="text-xs text-amber-700 font-mono space-y-0.5 border-l-2 border-amber-300 pl-2">
-                                  <div className="font-bold">Modified: {m.id}</div>
-                                  {m.changes.map((c, idx) => (
-                                    <div key={idx} className="text-[10px] text-zinc-600 pl-2">↳ {c}</div>
-                                  ))}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                      <div>
+                        Entities ({compiledNcg?.entities.length || 0}):{" "}
+                        {compiledNcg?.entities.map((e) => e.name).join(", ") || "None"}
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300">
+                        Actions ({compiledNcg?.actions.length || 0}):{" "}
+                        {compiledNcg?.actions.map((a) => a.id).join(", ") || "None"}
                       </div>
                     </div>
 
-                    <div className="pt-2 flex justify-end">
-                      <button 
-                        onClick={syncCompiledNcg}
-                        className="px-4 py-2 bg-amber-500 text-white font-mono text-[10px] font-bold uppercase shadow-[2px_2px_0px_#92400e] hover:translate-x-[-1px] hover:translate-y-[-1px] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
-                      >
-                        Accept Changes & Sync Baseline
-                      </button>
+                    <div className="border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 rounded-md p-4 space-y-2 text-xs font-mono">
+                      <div className="text-amber-700 dark:text-amber-400 font-semibold">
+                        Detected Changes
+                      </div>
+                      {driftDiff.entities.added.map((name) => (
+                        <div key={`ea-${name}`} className="text-emerald-600 dark:text-emerald-400">
+                          + Entity Added: {name}
+                        </div>
+                      ))}
+                      {driftDiff.entities.removed.map((name) => (
+                        <div key={`er-${name}`} className="text-red-600 dark:text-red-400">
+                          - Entity Removed: {name}
+                        </div>
+                      ))}
+                      {driftDiff.entities.modified.map((m) => (
+                        <div key={`em-${m.id}`} className="text-amber-700 dark:text-amber-400">
+                          ~ Entity {m.id}: {m.changes.join("; ")}
+                        </div>
+                      ))}
+                      {driftDiff.actions.added.map((name) => (
+                        <div key={`aa-${name}`} className="text-emerald-600 dark:text-emerald-400">
+                          + Action Added: {name}
+                        </div>
+                      ))}
+                      {driftDiff.actions.removed.map((name) => (
+                        <div key={`ar-${name}`} className="text-red-600 dark:text-red-400">
+                          - Action Removed: {name}
+                        </div>
+                      ))}
+                      {driftDiff.actions.modified.map((m) => (
+                        <div key={`am-${m.id}`} className="text-amber-700 dark:text-amber-400">
+                          ~ Action {m.id}: {m.changes.join("; ")}
+                        </div>
+                      ))}
                     </div>
-                  </motion.div>
-                );
-              })()}
-
-              <div className="brutal-card p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <AlertCircle size={14} className="text-zinc-500" />
-                  <span className="text-[10px] font-mono font-bold text-black uppercase tracking-widest">CAPABILITY GRAPH STATE</span>
-                </div>
-                <div className="space-y-2">
-                  <StatRow label="AVAILABLE NODES" value={ncg?.actions.length.toString().padStart(2, '0') + 'x' + ncg?.entities.length.toString().padStart(2, '0') || '0x0'} />
-                  <StatRow label="SAFE VERTICES" value="08" />
-                  <div className="flex justify-between items-center py-2">
-                    <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">ENGINE STATUS</span>
-                    <span className="bg-emerald-100 text-emerald-600 px-2 py-0.5 rounded-sm font-mono text-[10px] font-bold">STABLE_IDLE</span>
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="border-2 border-brutal-blue/40 bg-brutal-blue/5 p-8 space-y-4">
-                <h3 className="text-[11px] font-mono font-bold text-brutal-blue uppercase tracking-widest">PROJECT CONTEXT</h3>
-                <p className="text-zinc-500 text-xs italic font-serif leading-relaxed">
-                  API TaskApp Compiler Studio uses a layered orchestration compiler to map semantic intent to normalized capability graphs. All executions are auditable and schema-constrained by default.
-                </p>
+              {/* Live NCG Metrics Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <StatCard label="Entities" value={String(ncg?.entities.length ?? 0)} />
+                <StatCard label="Actions" value={String(ncg?.actions.length ?? 0)} />
+                <StatCard label="Inferred Relations" value={String(ncg?.relations.length ?? 0)} />
+                <StatCard label="Auth Schemes" value={String(ncg?.authSchemes.length ?? 0)} />
               </div>
             </motion.div>
           )}
 
-          {activeTab === 'INTENT' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-              <div className="brutal-card p-8 space-y-6">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-serif text-4xl italic">Intent Synthesis</h2>
+          {/* STAGE 02: INTENT */}
+          {activeTab === "INTENT" && (
+            <motion.div
+              key="intent"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="space-y-6"
+            >
+              <div className="studio-card p-6 sm:p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-3xl italic text-slate-900 dark:text-white">
+                      Intent Synthesis
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Bounded AI translation maps your operational request to verified NCG entities and parameters (temperature 0).
+                    </p>
                   </div>
-                  <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">STAGE 02 // SEMANTIC OBJECT MAPPING</p>
+
+                  {/* Server-Proxied Provider & Model Selector */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 border border-slate-300 dark:border-slate-700 rounded-md px-2.5 py-1.5 bg-white dark:bg-slate-950">
+                      <Cpu size={14} className="text-slate-400" />
+                      <select
+                        value={provider}
+                        onChange={(e) => setProvider(e.target.value as AIProvider)}
+                        aria-label="AI Provider"
+                        className="text-xs font-mono bg-transparent focus:outline-none text-slate-900 dark:text-slate-100"
+                      >
+                        {providers.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label} {p.configured ? "" : "(Unconfigured)"}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <select
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      aria-label="AI Model"
+                      className="border border-slate-300 dark:border-slate-700 rounded-md px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none"
+                    >
+                      {(activeProviderMeta?.models || []).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div className="border-2 border-black bg-[#F8F8F8] relative">
-                  <div className="absolute -top-[1.5px] -left-[1.5px] bg-black text-white px-2 py-1 flex items-center gap-1">
-                    <Terminal size={10} />
-                    <span className="text-[8px] font-mono font-bold tracking-widest">PROMPT</span>
+                {activeProviderMeta && !activeProviderMeta.configured && (
+                  <div className="p-3 rounded-md border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                    <AlertTriangle size={15} className="shrink-0" />
+                    <span>
+                      <strong>{activeProviderMeta.envVar}</strong> is not set in server environment secrets. Add it in{" "}
+                      <strong>Settings &gt; Secrets</strong> or select Google Gemini.
+                    </span>
                   </div>
-                  <textarea 
+                )}
+
+                <div className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-950">
+                  <div className="bg-slate-50 dark:bg-slate-900 px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                    <Terminal size={13} />
+                    <span>Operational Goal Prompt</span>
+                  </div>
+                  <textarea
                     value={goal}
                     disabled={isReadOnly}
                     onChange={(e) => setGoal(e.target.value)}
-                    placeholder="Enter operational mission parameters..."
-                    className={`w-full h-48 p-8 pt-10 bg-transparent text-sm font-mono focus:outline-none resize-none ${isReadOnly ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    placeholder="e.g., Update all Tizen devices provisioned to partner 124 in organization ABC with firmware version lower than 100."
+                    className="w-full h-36 p-4 text-sm font-mono bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none resize-y disabled:opacity-50"
                   />
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2">
-                   <SuggestChip label="BATCH REBOOT" onClick={() => setGoal("Reboot all devices in the Boston office.")} />
-                   <SuggestChip label="FIRMWARE UPDATE" onClick={() => setGoal("Update devices with firmware v1.0 to v2.1.")} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
+                    Presets:
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() =>
+                      setGoal(
+                        "Update all Tizen devices provisioned to partner 124 in organization ABC with firmware version lower than 100"
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-mono hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    Canonical Tizen Firmware Upgrade
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() =>
+                      setGoal("Reboot all online devices in organization ABC")
+                    }
+                    className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-mono hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    Batch Device Reboot
+                  </button>
                 </div>
 
-                <button 
-                  onClick={handleCompile}
-                  disabled={isCompiling || !goal}
-                  className="brutal-button brutal-button-blue w-full text-sm py-5 font-black flex items-center justify-center gap-3"
-                >
-                  <Zap size={16} fill="white" />
-                  {isCompiling ? "COMPILING IR DAG..." : "SYNTHESIZE COMPILER PLAN"}
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={refineGoal}
+                    disabled={isRefining || !goal.trim() || isReadOnly}
+                    className="studio-btn-secondary flex items-center justify-center gap-2"
+                  >
+                    <Search size={14} />
+                    {isRefining ? "Analyzing Ambiguities..." : "Refine Goal with AI"}
+                  </button>
 
-                <button 
-                  onClick={refineGoal}
-                  disabled={isRefining || !goal}
-                  className="brutal-button w-full text-xs py-3 font-bold border-zinc-400 bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,0.2)] flex items-center justify-center gap-3"
-                >
-                  <Search size={14} />
-                  {isRefining ? "ANALYZING GOAL..." : "ENHANCE GOAL WITH AI"}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleCompile}
+                    disabled={isCompiling || !goal.trim() || isReadOnly}
+                    className="studio-btn-primary flex items-center justify-center gap-2"
+                  >
+                    <Zap size={14} />
+                    {isCompiling ? "Extracting Intent Graph..." : "Synthesize Intent Graph"}
+                  </button>
+                </div>
 
                 {refinement && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-6 border-2 border-dashed border-black bg-white space-y-6"
-                  >
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-400">Clarifying Questions</h4>
-                      <ul className="space-y-2">
+                  <div className="p-5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 space-y-4">
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Clarifying Questions
+                      </h4>
+                      <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300 list-disc pl-4">
                         {refinement.clarifyingQuestions.map((q, i) => (
-                          <li key={i} className="text-xs font-serif italic border-l-2 border-zinc-200 pl-3 py-1">
-                            {q}
-                          </li>
+                          <li key={i}>{q}</li>
                         ))}
                       </ul>
                     </div>
-
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-500">Suggested Refinement</h4>
-                      <div className="p-4 bg-emerald-50 border-2 border-emerald-500 text-xs font-mono leading-relaxed">
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        Suggested Goal Refinement
+                      </h4>
+                      <p className="p-3 rounded border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-slate-950 font-mono text-xs">
                         {refinement.suggestedGoal}
-                      </div>
-                      <button 
+                      </p>
+                      <button
+                        type="button"
                         onClick={() => applyRefinedGoal(refinement.suggestedGoal)}
-                        className="w-full py-2 bg-emerald-500 text-white text-[10px] font-mono font-bold uppercase hover:bg-emerald-600 transition-colors"
+                        className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                       >
-                        APPLY REFINED MISSION
+                        Apply Suggested Goal
                       </button>
                     </div>
-                  </motion.div>
+                  </div>
                 )}
 
-                {/* AI suggested action parameter calibration staging area */}
+                {/* Action Parameter Calibration Staging Area */}
                 {stagingIntent && !hasConfirmedIntent && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 15 }} 
-                    animate={{ opacity: 1, y: 0 }} 
-                    className="border-2 border-brutal-blue bg-[#FCFDFF] p-6 space-y-6 shadow-[4px_4px_0px_#2563eb] mt-6"
-                  >
+                  <div className="border-2 border-blue-600 dark:border-blue-500 rounded-lg bg-blue-50/30 dark:bg-blue-950/20 p-6 space-y-5">
                     <div className="space-y-1">
-                      <h3 className="font-serif text-2xl italic flex items-center gap-2">
-                        <Settings size={18} className="text-brutal-blue animate-spin" style={{ animationDuration: '6s' }} />
-                        Action Parameter Calibration
-                      </h3>
-                      <p className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">
-                        Verify or modify AI's suggested parameters before final compilation
+                      <div className="flex items-center gap-2 text-blue-700 dark:text-blue-400">
+                        <Settings size={16} />
+                        <h3 className="font-serif text-xl italic">
+                          Action Parameter Calibration
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Review and adjust AI-suggested parameters and filter constraints before deterministic DAG compilation.
                       </p>
                     </div>
 
-                    <div className="space-y-4">
-                      {stagingIntent.actions.map(actionId => {
-                        const action = ncg?.actions.find(a => a.id === actionId);
-                        const params = stagingIntent.parameters?.filter(p => p.actionId === actionId) || [];
+                    {stagingIntent.constraints.length > 0 && (
+                      <div className="text-xs font-mono bg-white dark:bg-slate-900 p-3 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-400 mr-2">Inferred Constraints:</span>
+                        {stagingIntent.constraints.join(" · ")}
+                      </div>
+                    )}
+
+                    <div className="space-y-3">
+                      {stagingIntent.actions.map((actionId) => {
+                        const action = ncg?.actions.find((a) => a.id === actionId);
+                        const params =
+                          stagingIntent.parameters?.filter((p) => p.actionId === actionId) ||
+                          [];
 
                         return (
-                          <div key={actionId} className="border border-zinc-200 bg-white p-4 space-y-3">
-                            <div className="flex items-center justify-between border-b pb-2">
-                              <span className="text-[10px] font-mono font-bold text-zinc-700 uppercase">
-                                Action: <strong className="text-brutal-blue">{action?.name || actionId}</strong>
+                          <div
+                            key={actionId}
+                            className="border border-slate-200 dark:border-slate-800 rounded-md bg-white dark:bg-slate-900 p-4 space-y-3"
+                          >
+                            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                              <span className="text-xs font-mono font-semibold">
+                                {action?.name || actionId}
                               </span>
-                              <span className="text-[8px] font-mono bg-zinc-200 text-zinc-600 px-1.5 py-0.5 font-bold uppercase">
-                                {action?.method || 'POST'}
+                              <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
+                                {action?.method || "OP"} {action?.endpoint.path || ""}
                               </span>
                             </div>
 
                             {params.length === 0 ? (
-                              <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase italic">
-                                No parameters require configuration
+                              <p className="text-xs text-slate-400 italic">
+                                No parameters bound to this step.
                               </p>
                             ) : (
-                              <div className="space-y-3 text-left">
-                                {params.map(p => (
+                              <div className="space-y-3">
+                                {params.map((p) => (
                                   <div key={p.paramName} className="space-y-1">
-                                    <label className="flex items-center justify-between text-[10px] font-mono font-bold text-zinc-500 uppercase">
-                                      <span>{p.paramName} <span className="text-zinc-400 font-normal">[{p.in}]</span></span>
-                                      {p.in === 'path' && <span className="text-amber-500 lowercase text-[9px]">required</span>}
+                                    <label className="flex items-center justify-between text-xs font-mono text-slate-600 dark:text-slate-300">
+                                      <span>
+                                        {p.paramName} ({p.in})
+                                      </span>
+                                      {p.in === "path" && (
+                                        <span className="text-amber-600 dark:text-amber-400 text-[11px]">
+                                          path binding
+                                        </span>
+                                      )}
                                     </label>
-                                    
-                                    <input 
+                                    <input
                                       type="text"
+                                      disabled={isReadOnly}
                                       value={p.suggestedValue}
-                                      onChange={(e) => updateStagingParameter(actionId, p.paramName, e.target.value)}
-                                      className="w-full text-xs font-mono bg-white border-2 border-black p-2 focus:outline-none focus:border-brutal-blue"
-                                      placeholder="Enter value..."
+                                      onChange={(e) =>
+                                        updateStagingParameter(
+                                          actionId,
+                                          p.paramName,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full px-3 py-2 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                                     />
-                                    
-                                    <p className="text-[10px] text-zinc-500 font-serif italic leading-tight">
-                                      AI Explanation: {p.description}
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {p.description}
                                     </p>
                                   </div>
                                 ))}
@@ -590,481 +873,753 @@ export default function App() {
                       })}
                     </div>
 
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => {
                         finalizeIntent();
-                        updateTab('COMPILE');
+                        updateTab("COMPILE");
                       }}
-                      className="brutal-button brutal-button-blue w-full py-4 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2"
+                      className="studio-btn-primary w-full py-3 flex items-center justify-center gap-2"
                     >
-                      <Zap size={14} fill="white" />
-                      CONFIRM & FINALIZE INTENT GRAPH
+                      <CheckCircle2 size={15} />
+                      Confirm &amp; Compile Deterministic DAG
                     </button>
-                  </motion.div>
+                  </div>
                 )}
               </div>
             </motion.div>
           )}
 
-          {activeTab === 'COMPILE' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-               <div className="brutal-card p-8 space-y-6">
-                <div className="space-y-2">
-                  <h2 className="font-serif text-4xl italic">Compiler Verification</h2>
-                  <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">STAGE 03 // DETERMINISTIC GRAPH ASSEMBLY</p>
+          {/* STAGE 03: COMPILE & INSPECTOR */}
+          {activeTab === "COMPILE" && (
+            <motion.div
+              key="compile"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="space-y-6"
+            >
+              <div className="studio-card p-6 sm:p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-3xl italic text-slate-900 dark:text-white">
+                      Execution DAG &amp; Inspector
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Click nodes to inspect parameter bindings and rollback paths, toggle breakpoints (B), or enrich UI labels with AI.
+                    </p>
+                  </div>
+
+                  {ir && ir.nodes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={enrichUI}
+                      disabled={isEnriching || isReadOnly}
+                      className="studio-btn-secondary flex items-center gap-1.5"
+                    >
+                      <Sparkles size={14} className="text-blue-600 dark:text-blue-400" />
+                      {isEnriching ? "Enriching Labels..." : "Enrich UI Labels with AI"}
+                    </button>
+                  )}
                 </div>
 
-                {isCompiling ? (
-                  <div className="p-12 border-2 border-dashed border-black flex flex-col items-center gap-4">
-                    <Zap size={32} className="text-brutal-blue animate-pulse" />
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] animate-pulse">Running IR Optimization...</span>
+                {!ir || ir.nodes.length === 0 ? (
+                  <div className="p-10 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg text-center space-y-2">
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      No compiled IR Graph yet. Synthesize and confirm an intent graph in Stage 02.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => updateTab("INTENT")}
+                      className="studio-btn-secondary"
+                    >
+                      Go to Intent Stage
+                    </button>
                   </div>
                 ) : (
-                  <div className="space-y-3 pt-4">
-                    <GraphView ir={ir} />
-                    
-                    <div className="space-y-1">
-                      <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#777]">Sequential Logic Summary</h4>
-                      {ir?.nodes.map((node, i) => (
-                        <div key={node.id} className="border border-zinc-200 bg-white flex items-stretch">
-                          <div className="w-10 bg-zinc-50 border-r flex items-center justify-center font-bold font-mono text-zinc-300 text-[10px]">{i + 1}</div>
-                          <div className="flex-1 p-3 border-l-2 border-black ml-2 space-y-1">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[9px] font-mono font-bold text-brutal-blue uppercase leading-none">{node.type}</span>
-                              <span className="text-[8px] font-mono text-zinc-400">0x{i.toString(16).padStart(2, '0')}</span>
-                            </div>
-                            <div className="text-[11px] font-bold uppercase truncate">{node.id}</div>
-                            {node.config.parameters && node.config.parameters.length > 0 && (
-                              <div className="mt-2 pt-2 border-t border-zinc-100 space-y-1">
-                                <div className="text-[8px] font-mono text-zinc-400 font-bold uppercase">Configured Parameters:</div>
-                                {node.config.parameters.map((p: any) => (
-                                  <div key={p.paramName} className="flex justify-between font-mono text-[9px] text-zinc-600 bg-zinc-50 px-1.5 py-0.5 border border-zinc-100">
-                                    <span>{p.paramName}:</span>
-                                    <span className="font-bold text-black">{p.suggestedValue}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    
-                    {(!ir || ir.nodes.length === 0) && (
-                      <div className="p-8 border-2 border-dashed border-zinc-200 text-center">
-                        <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase tracking-widest text-balance">
-                          Awaiting Mission Topology...<br/>Run 'Synthesize' in Stage 02
-                        </span>
+                  <>
+                    <GraphView
+                      ir={ir}
+                      selectedNodeId={selectedNodeId}
+                      onSelectNode={(id) => setSelectedNodeId(id)}
+                      breakpoints={new Set(breakpoints)}
+                      onToggleBreakpoint={toggleBreakpoint}
+                      debugEvents={sagaResult?.events}
+                      enrichment={uiEnrichment}
+                      darkMode={themePreset === "dark"}
+                    />
+
+                    <NcgInspector
+                      ncg={ncg}
+                      selectedIrNode={selectedIrNode}
+                      enrichment={uiEnrichment}
+                    />
+
+                    {/* Export & Library Persistence */}
+                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Export &amp; Persistence
                       </div>
-                    )}
-                  </div>
-                )}
-
-                {ir && ir.nodes.length > 0 && (
-                  <div className="pt-2 border-t-2 border-dashed border-zinc-200 space-y-2">
-                    <div className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">EXPORT & PERSIST JDCARD</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <button 
-                        onClick={() => {
-                          const card = saveCurrentCard(projectTitle);
-                          if (card) triggerNotification("Saved jdCard to LocalStorage Library!");
-                        }}
-                        className="flex items-center justify-center gap-1.5 border-2 border-black bg-amber-400 text-black px-3 py-2 text-[10px] font-mono font-bold uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[-1px] hover:translate-y-[-1px] transition-all"
-                      >
-                        <Save size={12} />
-                        SAVE TO LIBRARY
-                      </button>
-
-                      <button 
-                        onClick={() => {
-                          const artifact = buildJdCardArtifact(ir, intent, projectTitle);
-                          downloadJdCardJson(artifact);
-                          triggerNotification("Downloaded jdCard JSON Package!");
-                        }}
-                        className="flex items-center justify-center gap-1.5 border-2 border-black bg-white text-black px-3 py-2 text-[10px] font-mono font-bold uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[-1px] hover:translate-y-[-1px] transition-all"
-                      >
-                        <Download size={12} />
-                        EXPORT JSON
-                      </button>
-
-                      <button 
-                        onClick={() => {
-                          const artifact = buildJdCardArtifact(ir, intent, projectTitle);
-                          downloadReactBundle(artifact);
-                          triggerNotification("Exported React Component (.tsx) Bundle!");
-                        }}
-                        className="flex items-center justify-center gap-1.5 border-2 border-black bg-brutal-blue text-white px-3 py-2 text-[10px] font-mono font-bold uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[-1px] hover:translate-y-[-1px] transition-all"
-                      >
-                        <Code2 size={12} />
-                        EXPORT REACT BUNDLE
-                      </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const card = saveCurrentCard(projectTitle);
+                            if (card) triggerNotification("Saved jdCard to browser library.");
+                          }}
+                          className="studio-btn-secondary flex items-center justify-center gap-2"
+                        >
+                          <Save size={14} />
+                          Save to Library
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const artifact = buildJdCardArtifact(
+                              ir,
+                              intent,
+                              projectTitle,
+                              uiEnrichment
+                            );
+                            downloadJdCardJson(artifact);
+                            triggerNotification("Downloaded jdCard JSON artifact.");
+                          }}
+                          className="studio-btn-secondary flex items-center justify-center gap-2"
+                        >
+                          <Download size={14} />
+                          Export JSON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const artifact = buildJdCardArtifact(
+                              ir,
+                              intent,
+                              projectTitle,
+                              uiEnrichment
+                            );
+                            downloadReactBundle(artifact);
+                            triggerNotification("Downloaded React .tsx bundle.");
+                          }}
+                          className="studio-btn-secondary flex items-center justify-center gap-2"
+                        >
+                          <Code2 size={14} />
+                          Export React (.tsx)
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
 
-                <div className="flex gap-4">
-                  <button 
-                    onClick={() => updateTab('INTENT')}
-                    className="flex-1 border-2 border-black p-4 font-mono font-bold text-[10px] uppercase hover:bg-zinc-50 tracking-widest transition-colors"
+                <div className="flex justify-between gap-4 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => updateTab("INTENT")}
+                    className="studio-btn-secondary"
                   >
                     Back to Intent
                   </button>
-                  <button 
-                    onClick={() => updateTab('TEST')} 
+                  <button
+                    type="button"
                     disabled={!ir || ir.nodes.length === 0}
-                    className="flex-[2] brutal-button brutal-button-blue text-xs font-black py-4 disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => {
+                      runDryRun();
+                      updateTab("TEST");
+                    }}
+                    className="studio-btn-primary"
                   >
-                    ASSEMBLE JDCARD ARTIFACT
+                    Run Verification &amp; Dry Run
                   </button>
                 </div>
               </div>
             </motion.div>
           )}
 
-          {activeTab === 'TEST' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-               <div className="brutal-card p-8 space-y-6">
-                <div className="space-y-4">
-                  <div className="flex justify-between items-end">
-                    <h2 className="font-serif text-4xl italic">Unit Testing</h2>
-                    <span className="text-[10px] font-mono bg-emerald-500 text-white px-2 py-1 leading-none">PASSING</span>
+          {/* STAGE 04: VERIFY & DRY-RUN */}
+          {activeTab === "TEST" && (
+            <motion.div
+              key="test"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="space-y-6"
+            >
+              <div className="studio-card p-6 sm:p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-3xl italic text-slate-900 dark:text-white">
+                      Verification &amp; Dry Run
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Validates schema contracts, Saga compensation coverage, auth schemes, and computes an out-of-band Affected Count Telemetry Diff.
+                    </p>
                   </div>
-                  <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">STAGE 04 // MOCK EXECUTION & AUTH CHECK</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={runDryRun}
+                      className="studio-btn-secondary flex items-center gap-1.5"
+                    >
+                      <RotateCcw size={13} />
+                      Re-Run Checks
+                    </button>
+                    <span
+                      className={`px-2.5 py-1 rounded text-xs font-mono font-semibold ${
+                        dryRunReport?.passed
+                          ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                          : "bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300"
+                      }`}
+                    >
+                      {dryRunReport?.passed ? "PASSED" : "FAILED"}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="space-y-2 border-l-2 border-black pl-4 py-2">
-                   <TestResult label="SCHEMA_VAL" status="OK" />
-                   <TestResult label="AUTH_SCOPES" status="OK" />
-                   <TestResult label="DRY_RUN_OP" status="OK" />
-                </div>
+                {dryRunReport && (
+                  <>
+                    <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
+                      {dryRunReport.checks.map((chk) => (
+                        <div
+                          key={chk.id}
+                          className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                              {chk.label}
+                            </div>
+                            <div className="text-slate-500 dark:text-slate-400">
+                              {chk.detail}
+                            </div>
+                          </div>
+                          <span
+                            className={`font-mono font-bold ${
+                              chk.status === "OK"
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : chk.status === "WARN"
+                                ? "text-amber-600 dark:text-amber-400"
+                                : "text-red-600 dark:text-red-400"
+                            }`}
+                          >
+                            [{chk.status}]
+                          </span>
+                        </div>
+                      ))}
+                    </div>
 
-                <button onClick={() => updateTab('LAB')} className="brutal-button w-full text-xs font-black py-4 mt-6">
-                  PROCEED TO LAB SIMULATION
-                </button>
+                    {/* Affected Count Telemetry Diff */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Out-of-Band Dry-Run Diff ({dryRunReport.matchedRecords} of{" "}
+                          {dryRunReport.totalRecords} {dryRunReport.targetEntity} affected)
+                        </h3>
+                      </div>
+
+                      {dryRunReport.sampleBefore.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 p-4 border border-dashed border-slate-300 dark:border-slate-700 rounded-md">
+                          Zero sandbox records matched the current query/constraint parameters.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3 space-y-2">
+                            <div className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+                              Before (Current State)
+                            </div>
+                            <pre className="text-[11px] font-mono overflow-x-auto text-slate-700 dark:text-slate-300">
+                              {JSON.stringify(dryRunReport.sampleBefore, null, 2)}
+                            </pre>
+                          </div>
+                          <div className="border border-blue-200 dark:border-blue-900 rounded-md p-3 space-y-2 bg-blue-50/30 dark:bg-blue-950/20">
+                            <div className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400">
+                              Projected After Mutation
+                            </div>
+                            <pre className="text-[11px] font-mono overflow-x-auto text-slate-800 dark:text-slate-200">
+                              {JSON.stringify(dryRunReport.sampleProjectedAfter, null, 2)}
+                            </pre>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <div className="flex justify-between gap-4">
+                  <button
+                    type="button"
+                    onClick={() => updateTab("COMPILE")}
+                    className="studio-btn-secondary"
+                  >
+                    Back to DAG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateTab("LAB")}
+                    className="studio-btn-primary"
+                  >
+                    Open Saga Sandbox Lab
+                  </button>
+                </div>
               </div>
             </motion.div>
           )}
 
-          {activeTab === 'LAB' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-               <div className="brutal-card p-0 overflow-hidden">
-                <div className="p-8 space-y-6">
-                  <div className="space-y-2">
-                    <h2 className="font-serif text-4xl italic">Lab Sandbox</h2>
-                    <p className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-widest">STAGE 05 // VIRTUALIZED RUNTIME SIMULATION</p>
+          {/* STAGE 05: SAGA LAB & CHAOS SIMULATOR */}
+          {activeTab === "LAB" && (
+            <motion.div
+              key="lab"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="space-y-6"
+            >
+              <div className="studio-card p-6 sm:p-8 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-3xl italic text-slate-900 dark:text-white">
+                      Saga Runtime &amp; Chaos Sandbox
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Step through the Execution DAG, honor node breakpoints, and test automatic reverse-order compensation under simulated failure.
+                    </p>
                   </div>
-                  
-                  <div className="bg-zinc-900 aspect-video rounded-none border-2 border-black p-4 font-mono text-[9px] text-[#00FF00] overflow-hidden">
-                     <div>[SYS] Initializing Virtual Cluster...</div>
-                     <div>[NET] Routing 127.0.0.1 {"->"} {ir?.metadata.targetEntities[0] || 'PET'}...</div>
-                     <div className="animate-pulse">[RUN] Compiling bytecode artifacts...</div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={chaosEnabled}
+                        onChange={(e) => setChaosEnabled(e.target.checked)}
+                        className="accent-red-600"
+                      />
+                      <span className={chaosEnabled ? "text-red-600 dark:text-red-400 font-semibold" : ""}>
+                        Chaos Fault Injection
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => resetSaga()}
+                      className="studio-btn-secondary py-1.5 px-3 flex items-center gap-1.5"
+                    >
+                      <RotateCcw size={13} />
+                      Reset
+                    </button>
+
+                    {sagaResult?.status === "paused" ? (
+                      <button
+                        type="button"
+                        onClick={() => runSaga(sagaResult.currentStepIndex)}
+                        className="studio-btn-primary py-1.5 px-3 flex items-center gap-1.5"
+                      >
+                        <StepForward size={14} />
+                        Resume From Breakpoint
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => runSaga(0)}
+                        className="studio-btn-primary py-1.5 px-3 flex items-center gap-1.5"
+                      >
+                        <Play size={14} />
+                        Execute Saga
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <button onClick={() => updateTab('PREVIEW')} className="w-full bg-black text-white p-6 font-black uppercase text-sm tracking-widest hover:bg-zinc-800 transition-colors">
-                  GENERATE FINAL PREVIEW
-                </button>
-              </div>
-            </motion.div>
-          )}
+                {/* Breakpoint Strip */}
+                {ir && ir.nodes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400 font-mono">
+                      <Bug size={13} /> Breakpoints:
+                    </span>
+                    {ir.nodes.map((node) => {
+                      const active = breakpoints.includes(node.id);
+                      return (
+                        <button
+                          key={node.id}
+                          type="button"
+                          onClick={() => toggleBreakpoint(node.id)}
+                          className={`px-2.5 py-1 rounded font-mono text-[11px] border transition-colors ${
+                            active
+                              ? "bg-red-50 dark:bg-red-950/50 border-red-400 text-red-700 dark:text-red-300 font-semibold"
+                              : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          {active ? "● " : "○ "}
+                          {node.id}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-          {activeTab === 'PREVIEW' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-               <div className="brutal-card p-0 overflow-hidden border-4">
-                  <div className="bg-black text-white p-4 flex justify-between items-center">
-                    <span className="text-[12px] font-serif italic tracking-wider">Relational Surface Preview</span>
-                    <div className="flex gap-1.5">
-                       <div className="w-2.5 h-2.5 bg-white rounded-full"></div>
-                       <div className="w-2.5 h-2.5 bg-white rounded-full opacity-30"></div>
+                {/* Execution Status & Logs */}
+                <div className="bg-slate-950 text-slate-100 rounded-lg border border-slate-800 p-4 font-mono text-xs space-y-2 max-h-60 overflow-y-auto">
+                  {!sagaResult ? (
+                    <div className="text-slate-400">
+                      Sandbox ready. Click &quot;Execute Saga&quot; to run pipeline (toggle Chaos Fault Injection to verify rollback).
+                    </div>
+                  ) : (
+                    sagaResult.logs.map((entry) => (
+                      <div key={entry.id} className="flex gap-2 leading-relaxed">
+                        <span className="text-slate-500 shrink-0">[{entry.timestamp}]</span>
+                        <span
+                          className={`shrink-0 font-bold ${
+                            entry.level === "ERR"
+                              ? "text-red-400"
+                              : entry.level === "ROLLBACK"
+                              ? "text-amber-400"
+                              : entry.level === "SUCCESS"
+                              ? "text-emerald-400"
+                              : entry.level === "WARN"
+                              ? "text-amber-300"
+                              : "text-blue-400"
+                          }`}
+                        >
+                          {entry.level}
+                        </span>
+                        <span>{entry.message}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Before / After Snapshot Verification */}
+                {sagaResult && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Before / After Telemetry Snapshot
+                      </h3>
+                      <span
+                        className={`text-xs font-mono font-bold ${
+                          sagaResult.status === "committed"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : sagaResult.status === "rolled_back"
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-blue-600 dark:text-blue-400"
+                        }`}
+                      >
+                        Status: {sagaResult.status.toUpperCase()}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3">
+                        <div className="text-[11px] font-mono text-slate-500 mb-1.5">
+                          Pre-Transaction Baseline
+                        </div>
+                        <pre className="text-[11px] font-mono overflow-x-auto max-h-48">
+                          {JSON.stringify(sagaResult.beforeSnapshot, null, 2)}
+                        </pre>
+                      </div>
+                      <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3">
+                        <div className="text-[11px] font-mono text-slate-500 mb-1.5">
+                          Post-Transaction State{" "}
+                          {sagaResult.status === "rolled_back"
+                            ? "(Identical Baseline Restored)"
+                            : ""}
+                        </div>
+                        <pre className="text-[11px] font-mono overflow-x-auto max-h-48">
+                          {JSON.stringify(sagaResult.afterSnapshot, null, 2)}
+                        </pre>
+                      </div>
                     </div>
                   </div>
-                  
-                  <div className="p-4 border-b-2 border-black bg-white flex flex-wrap items-center justify-between gap-4">
-                     <div className="flex items-center gap-3">
-                        <Layers size={14} className="text-brutal-blue" />
-                        <span className="text-[11px] font-mono font-black uppercase tracking-widest text-zinc-400">FULL_RELATIONAL_SURFACE</span>
-                     </div>
-                     <button 
-                      onClick={() => {
-                        setActiveTab('INGEST');
-                        setReachedTab('INGEST');
-                      }}
-                      className="text-[10px] font-mono font-bold underline hover:text-red-500 uppercase tracking-tighter"
-                     >
-                       REBOOT ENGINE
-                     </button>
-                  </div>
+                )}
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-white border-b-2 border-black">
-                          <th className="p-4 text-[11px] uppercase font-black italic tracking-widest px-6">ID_REF</th>
-                          <th className="p-4 text-[11px] uppercase font-black italic tracking-widest px-6">IDENTITY</th>
-                          <th className="p-4 text-[11px] uppercase font-black italic tracking-widest px-6">STATUS</th>
-                        </tr>
-                      </thead>
-                      <tbody className="font-mono text-xs">
-                        {ir?.metadata.targetEntities.includes('pet') || goal.toLowerCase().includes('pet') ? (
-                          <>
-                            <RuntimeTableRow id="ssus" name="amissio" status="SOLD" />
-                            <RuntimeTableRow id="tio" name="absens" status="SOLD" />
-                            <RuntimeTableRow id="i" name="absque" status="PENDING" />
-                            <RuntimeTableRow id="neo" name="canto" status="SOLD" />
-                            <RuntimeTableRow id="p" name="convoco" status="AVAILABLE" />
-                          </>
-                        ) : (
-                          <>
-                            <RuntimeTableRow id="0xFA" name="REL_ALPHA" status="PENDING" />
-                            <RuntimeTableRow id="0xFB" name="REL_BETA" status="STABLE" />
-                          </>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-               </div>
+                <div className="flex justify-between gap-4">
+                  <button
+                    type="button"
+                    onClick={() => updateTab("TEST")}
+                    className="studio-btn-secondary"
+                  >
+                    Back to Dry Run
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateTab("PREVIEW")}
+                    className="studio-btn-primary"
+                  >
+                    Launch Live jdCard Preview
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
 
-               <button 
-                onClick={() => {
-                  alert("Mission execution successful.");
-                  updateTab('INGEST');
-                }}
-                className="w-full bg-zinc-900 text-white font-black py-6 uppercase text-sm tracking-[0.3em] shadow-[8px_8px_0px_#ccc] hover:shadow-none translate-y-0 hover:translate-x-[4px] hover:translate-y-[4px] transition-all"
-               >
-                 ACKNOWLEDGE & PROCEED
-               </button>
+          {/* STAGE 06: SCHEMA-DRIVEN JDCARD PREVIEW */}
+          {activeTab === "PREVIEW" && (
+            <motion.div
+              key="preview"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+            >
+              <JdCardPreview
+                key={ir?.metadata.schemaFingerprint || "empty"}
+                ir={ir}
+                intent={intent}
+                ncg={ncg}
+                projectTitle={projectTitle}
+                enrichment={uiEnrichment}
+                isReadOnly={isReadOnly}
+                onReboot={handleReset}
+                onNotify={triggerNotification}
+              />
             </motion.div>
           )}
         </AnimatePresence>
 
+        {/* Inline Error Alert */}
         {error && (
-          <div className="brutal-card border-red-500 bg-red-50 p-4 flex items-center gap-4">
-            <AlertCircle className="text-red-500" />
-            <div className="flex-1">
-               <div className="text-[10px] font-mono font-bold text-red-500 uppercase tracking-widest">COMPILE_ERROR</div>
-               <div className="text-xs text-red-500 font-bold">{error}</div>
-            </div>
-            {error.includes('Quota') && (
-              <button 
+          <div className="p-4 rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 flex items-center gap-3 text-xs text-red-800 dark:text-red-300">
+            <AlertCircle size={18} className="shrink-0" />
+            <div className="flex-1 font-medium">{error}</div>
+            {error.toLowerCase().includes("quota") && (
+              <button
+                type="button"
                 onClick={handleCompile}
-                className="brutal-button bg-red-500 hover:bg-red-600 text-[9px] py-2 px-4 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+                className="px-3 py-1.5 rounded bg-red-600 text-white text-xs font-semibold shrink-0"
               >
-                RETRY
+                Retry
               </button>
             )}
           </div>
         )}
-
-        {/* Notification Toast */}
-        <AnimatePresence>
-          {notification && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              className="fixed bottom-14 right-6 z-50 bg-black text-white px-4 py-3 border-2 border-white shadow-[4px_4px_0px_0px_rgba(0,0,0,0.5)] flex items-center gap-3 font-mono text-xs font-bold"
-            >
-              <Check size={16} className="text-emerald-400" />
-              <span>{notification}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Saved Micro-Apps (jdCards) Modal */}
-        <AnimatePresence>
-          {showSavedModal && (
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-            >
-              <div className="bg-white text-black border-4 border-black p-6 w-full max-w-2xl shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] space-y-6 max-h-[85vh] overflow-y-auto">
-                <div className="flex items-center justify-between border-b-2 border-black pb-3">
-                  <div className="flex items-center gap-2">
-                    <FolderOpen size={20} className="text-amber-500" />
-                    <h3 className="font-serif text-2xl italic font-bold">Compiled micro-apps (jdCards)</h3>
-                  </div>
-                  <button 
-                    onClick={() => setShowSavedModal(false)}
-                    className="p-1 border-2 border-black bg-zinc-100 hover:bg-zinc-200"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-
-                {savedCards.length === 0 ? (
-                  <div className="p-12 border-2 border-dashed border-zinc-300 text-center space-y-2">
-                    <Layers size={32} className="mx-auto text-zinc-300" />
-                    <p className="text-xs font-mono font-bold text-zinc-400 uppercase tracking-widest">
-                      No saved micro-apps found in LocalStorage.
-                    </p>
-                    <p className="text-[11px] text-zinc-500">
-                      Compile an OpenAPI goal in Stage 03 and click 'Save to Library'.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {savedCards.map(card => (
-                      <div key={card.id} className="border-2 border-black p-4 bg-zinc-50 space-y-3 shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <div className="text-[9px] font-mono font-bold text-amber-600 uppercase tracking-widest">
-                              ID: {card.id} • {new Date(card.metadata.compiledAt).toLocaleString()}
-                            </div>
-                            <h4 className="font-bold text-base">{card.metadata.title}</h4>
-                            <p className="text-xs text-zinc-600 font-mono mt-0.5">
-                              Intent: "{card.contracts.inboundIntent}"
-                            </p>
-                          </div>
-                          <button 
-                            onClick={() => {
-                              deleteSavedCard(card.id);
-                              triggerNotification("Deleted micro-app from library.");
-                            }}
-                            className="text-red-500 p-1.5 border border-red-200 hover:border-black hover:bg-red-50 transition-colors"
-                            title="Delete"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200">
-                          <span className="text-[9px] font-mono bg-zinc-200 px-2 py-0.5 font-bold uppercase">
-                            Nodes: {Object.keys(card.executionGraph).length}
-                          </span>
-
-                          <div className="flex items-center gap-2">
-                            <button 
-                              onClick={() => {
-                                downloadJdCardJson(card);
-                                triggerNotification(`Downloaded ${card.id}.json`);
-                              }}
-                              className="border-2 border-black bg-white px-2.5 py-1 text-[10px] font-mono font-bold uppercase hover:bg-zinc-100"
-                            >
-                              JSON
-                            </button>
-                            <button 
-                              onClick={() => {
-                                downloadReactBundle(card);
-                                triggerNotification(`Exported ${card.id} React Bundle`);
-                              }}
-                              className="border-2 border-black bg-brutal-blue text-white px-2.5 py-1 text-[10px] font-mono font-bold uppercase hover:bg-blue-700"
-                            >
-                              React .TSX
-                            </button>
-                            <button 
-                              onClick={() => {
-                                loadSavedCard(card);
-                                setShowSavedModal(false);
-                                updateTab('INTENT');
-                                triggerNotification(`Loaded "${card.metadata.title}" into workspace`);
-                              }}
-                              className="border-2 border-black bg-amber-400 text-black px-3 py-1 text-[10px] font-mono font-bold uppercase hover:bg-amber-300"
-                            >
-                              LOAD WORKSPACE
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex justify-end pt-2 border-t-2 border-black">
-                  <button 
-                    onClick={() => setShowSavedModal(false)}
-                    className="border-2 border-black px-6 py-2 bg-zinc-900 text-white font-mono text-xs font-bold uppercase"
-                  >
-                    CLOSE
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </main>
 
-      {/* Mobile Sticky Footer Simulation */}
-      <footer className="h-10 border-t border-zinc-200 bg-white flex items-center justify-between px-6 text-[9px] font-mono font-bold text-zinc-400 fixed bottom-0 left-0 right-0 z-50">
-         <div className="flex items-center gap-4">
-           <span>STDOUT: IDLE</span>
-           <span>MEM: 12.4MB</span>
-         </div>
-         <div className="flex items-center gap-2">
-            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-            <span>CONNECTED</span>
-         </div>
+      {/* Clean Quiet Footer (no fake status tickers) */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-3 mt-12">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <span>API2UI Studio · Deterministic Schema-to-UI Compiler</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setShowSavedModal(true)}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              Saved Library
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              Operator Guide
+            </button>
+          </div>
+        </div>
       </footer>
+
+      {/* Notification Toast */}
+      <AnimatePresence>
+        {notification && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            className="fixed bottom-6 right-6 z-50 bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 rounded-lg shadow-lg border border-slate-700 flex items-center gap-2.5 text-xs font-medium"
+          >
+            <Check size={15} className="text-emerald-400 shrink-0" />
+            <span>{notification}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Saved jdCards Library Modal */}
+      <AnimatePresence>
+        {showSavedModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          >
+            <div className="studio-card p-6 w-full max-w-2xl space-y-5 max-h-[85vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <FolderOpen size={18} className="text-blue-600 dark:text-blue-400" />
+                  <h3 className="font-serif text-xl italic font-semibold">
+                    Saved jdCard Library
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSavedModal(false)}
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {savedCards.length === 0 ? (
+                <div className="p-10 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg text-center space-y-2">
+                  <Layers size={28} className="mx-auto text-slate-400" />
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    No saved micro-apps yet. Compile a workflow in Stage 03 and click &quot;Save to Library&quot;.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {savedCards.map((card) => (
+                    <div
+                      key={card.id}
+                      className="border border-slate-200 dark:border-slate-800 rounded-md p-4 bg-slate-50 dark:bg-slate-900/60 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {card.id} · {new Date(card.metadata.compiledAt).toLocaleString()}
+                          </div>
+                          <h4 className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                            {card.metadata.title}
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 font-mono mt-0.5">
+                            &quot;{card.contracts.inboundIntent}&quot;
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteSavedCard(card.id);
+                            triggerNotification("Deleted micro-app from library.");
+                          }}
+                          className="text-red-600 dark:text-red-400 p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-950/50"
+                          title="Delete saved card"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {Object.keys(card.executionGraph).length} execution nodes
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadJdCardJson(card);
+                              triggerNotification(`Downloaded ${card.id}.json`);
+                            }}
+                            className="studio-btn-secondary py-1 px-2.5 text-[11px]"
+                          >
+                            JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadReactBundle(card);
+                              triggerNotification(`Exported ${card.id} React Bundle`);
+                            }}
+                            className="studio-btn-secondary py-1 px-2.5 text-[11px]"
+                          >
+                            React .tsx
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              loadSavedCard(card);
+                              setProjectTitle(card.metadata.title);
+                              setShowSavedModal(false);
+                              updateTab(card.ir ? "COMPILE" : "INTENT");
+                              triggerNotification(`Loaded "${card.metadata.title}"`);
+                            }}
+                            className="studio-btn-primary py-1 px-3 text-[11px]"
+                          >
+                            Load Workspace
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Operator Guide / Built-in Documentation Modal */}
+      <AnimatePresence>
+        {showGuideModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          >
+            <div className="studio-card p-6 w-full max-w-2xl space-y-5 max-h-[85vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <HelpCircle size={18} className="text-blue-600 dark:text-blue-400" />
+                  <h3 className="font-serif text-xl italic font-semibold">
+                    API2UI Studio Operator Guide
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGuideModal(false)}
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <section className="space-y-1">
+                  <h4 className="font-semibold text-sm text-slate-900 dark:text-white">
+                    1. Deterministic Compilation Architecture
+                  </h4>
+                  <p>
+                    AI is strictly bounded to Stage 02 (Intent Synthesis) and optional Stage 03 label enrichment at temperature 0. Planning, DAG assembly, validation, Saga rollbacks, and UI projection run deterministically without AI runtime control.
+                  </p>
+                </section>
+
+                <section className="space-y-1">
+                  <h4 className="font-semibold text-sm text-slate-900 dark:text-white">
+                    2. Canonical Walkthrough
+                  </h4>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    <li>In <strong>01 Ingest</strong>, verify the Canonical Fleet Management OpenAPI spec (or paste AsyncAPI / HTTP logs) and check entity extraction.</li>
+                    <li>In <strong>02 Intent</strong>, click the <em>Canonical Tizen Firmware Upgrade</em> preset, click <strong>Synthesize Intent Graph</strong>, calibrate parameters, and confirm.</li>
+                    <li>In <strong>03 Compile</strong>, inspect the Execution DAG, entity relations, and optional AI UI labels; click nodes or toggle breakpoints.</li>
+                    <li>In <strong>04 Verify</strong>, review schema/Saga checks and the out-of-band Dry-Run Affected Count Diff.</li>
+                    <li>In <strong>05 Saga Lab</strong>, toggle <em>Chaos Fault Injection</em> and click <strong>Execute Saga</strong> to verify automatic baseline rollback.</li>
+                    <li>In <strong>06 Preview</strong>, interact with the compiled jdCard primitives and confirm transactional execution.</li>
+                  </ol>
+                </section>
+
+                <section className="space-y-1">
+                  <h4 className="font-semibold text-sm text-slate-900 dark:text-white">
+                    3. Server-Side AI Provider Configuration
+                  </h4>
+                  <p>
+                    Provider API keys are never entered in the browser. Configure <code className="font-mono">GEMINI_API_KEY</code> (default), <code className="font-mono">GROQ_API_KEY</code>, or <code className="font-mono">OPENROUTER_API_KEY</code> via server environment secrets.
+                  </p>
+                </section>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
-function PipelineNavItem({ id, label, active, onClick, disabled }: { id: string, label: string, active: boolean, onClick: () => void, disabled?: boolean }) {
+function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <button 
-      onClick={onClick}
-      disabled={disabled}
-      className={`flex flex-col items-center gap-2 pb-3 transition-all relative ${active ? 'opacity-100' : 'opacity-40 hover:opacity-60'} ${disabled ? 'cursor-not-allowed grayscale pointer-events-none' : ''}`}
-    >
-      <span className="text-[10px] font-mono font-bold text-zinc-400">{id}</span>
-      <span className={`text-[11px] font-bold tracking-wider ${active ? 'text-black' : 'text-zinc-500'}`}>{label}</span>
-      {active && (
-        <motion.div 
-          layoutId="pipeline-active"
-          className="absolute bottom-0 left-0 right-0 h-1 bg-brutal-blue"
-        />
-      )}
-    </button>
-  );
-}
-
-function StatRow({ label, value }: { label: string, value: string }) {
-  return (
-    <div className="flex justify-between items-center border-b border-zinc-100 py-1">
-      <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">{label}</span>
-      <span className="font-mono text-sm font-bold">{value}</span>
-    </div>
-  );
-}
-
-function SuggestChip({ label, onClick }: { label: string, onClick: () => void }) {
-  return (
-    <button 
-      onClick={onClick}
-      className="px-3 py-1.5 border-2 border-black bg-white hover:bg-zinc-100 transition-colors text-[9px] font-bold font-mono tracking-widest"
-    >
-      {label}
-    </button>
-  );
-}
-
-function TestResult({ label, status }: { label: string; status: 'OK' | 'ERR' }) {
-  return (
-    <div className="flex items-center justify-between py-2 border-b border-black border-dashed last:border-0">
-      <div className="flex items-center gap-3">
-        <div className={`w-2 h-2 ${status === 'OK' ? 'bg-emerald-500' : 'bg-red-500'}`}></div>
-        <span className="text-[10px] font-mono font-bold tracking-tighter">{label}</span>
+    <div className="studio-card p-4">
+      <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
+      <div className="text-2xl font-mono font-bold tabular-nums mt-1 text-slate-900 dark:text-white">
+        {value}
       </div>
-      <span className={`text-[10px] font-mono font-black ${status === 'OK' ? 'text-emerald-500' : 'text-red-500'}`}>[{status}]</span>
     </div>
-  );
-}
-
-function RuntimeTableRow({ id, name, status }: { id: string, name: string, status: string }) {
-  return (
-    <tr className="border-b-2 border-zinc-100 last:border-0 hover:bg-zinc-50 transition-colors">
-      <td className="p-4 px-6 text-[10px] text-zinc-400 font-mono">{id.toUpperCase()}</td>
-      <td className="p-4 px-6 font-black uppercase text-[11px] tracking-tight">{name}</td>
-      <td className="p-4 px-6">
-        <span className={`px-3 py-1 border-2 border-black text-[9px] font-black uppercase shadow-[1px_1px_0px_black] ${
-          status === 'SOLD' ? 'bg-zinc-100' : 
-          status === 'PENDING' ? 'bg-blue-100 text-blue-800' :
-          'bg-emerald-100 text-emerald-800'
-        }`}>
-          {status}
-        </span>
-      </td>
-    </tr>
   );
 }
